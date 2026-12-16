@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { LitElement, html, PropertyValues, TemplateResult } from 'lit';
+import { css, LitElement, html, PropertyValues, TemplateResult } from 'lit';
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 import { customElement, property, state } from 'lit/decorators';
 
@@ -71,6 +71,13 @@ type DeviceNode = { id: string; name?: string; parent?: string; color?: string }
 
 @customElement('sankey-chart')
 class SankeyChart extends SubscribeMixin(LitElement) {
+  public static styles = css`
+    :host {
+      display: block;
+      min-width: 0;
+    }
+  `;
+
   public static async getConfigElement(): Promise<LovelaceCardEditor> {
     try {
       await import('./editor/index');
@@ -95,41 +102,58 @@ class SankeyChart extends SubscribeMixin(LitElement) {
   @state() private forceUpdateTs?: number;
   @state() private editorBridge?: EditorBridge;
   @state() private ownsEditorBridge = false;
+  @state() private measuredWidth = 0;
+  private resizeObserver?: ResizeObserver;
 
   public connectedCallback(): void {
     super.connectedCallback();
     this.claimEditorBridge();
     this.reportPastedGraph();
+    if (typeof ResizeObserver !== 'undefined') {
+      // Start at the card's current size before the observer's first notification.
+      this.measuredWidth = this.chartWidth;
+      this.resizeObserver = new ResizeObserver(([entry], observer) => {
+        if (observer !== this.resizeObserver) return;
+        const width = Math.round(entry.contentRect.width);
+        if (!width) return;
+        if (this.ownsEditorBridge && this.editorBridge) this.editorBridge.previewWidth = width;
+        this.measuredWidth = width;
+      });
+      this.resizeObserver.observe(this);
+    }
   }
 
   public disconnectedCallback(): void {
     super.disconnectedCallback();
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = undefined;
     // no state change here: a re-render of the detached card would drop edit mode
     this.editorBridge?.release(this);
   }
 
   protected updated(changedProps: PropertyValues): void {
     super.updated(changedProps);
+    if (this.resizeObserver) return;
     const bridge = this.ownsEditorBridge ? this.editorBridge : undefined;
     if (!bridge) return;
     // measured once the chart has rendered; the rebuilt preview reuses it instead of reading layout while empty
     requestAnimationFrame(() => {
+      if (!this.isConnected || this.editorBridge !== bridge || !this.ownsEditorBridge) return;
       const width = this.measureWidth();
-      if (width && width !== bridge.previewWidth && this.isConnected) {
+      if (width && width !== bridge.previewWidth) {
         bridge.previewWidth = width;
         this.requestUpdate();
       }
     });
   }
 
-  // the host is inline, so clientWidth is usually 0
   private measureWidth(): number {
     return this.clientWidth || this.offsetWidth || this.parentElement?.clientWidth || 0;
   }
 
   private get chartWidth(): number {
     const cached = this.ownsEditorBridge ? this.editorBridge?.previewWidth : undefined;
-    return cached || this.measureWidth() || window.innerWidth;
+    return cached || (this.resizeObserver ? this.measuredWidth : this.measureWidth()) || window.innerWidth;
   }
 
   // An autoconfig chart pasted from print_yaml already has its graph, so autoconfig() never runs to report it

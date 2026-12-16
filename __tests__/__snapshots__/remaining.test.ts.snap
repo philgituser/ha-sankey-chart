@@ -5,7 +5,12 @@ exports[`SankeyChart with remaining type entities matches snapshot 1`] = `
       <sankey-chart-base></sankey-chart-base>
 
       
-    "
+    <style>
+    :host {
+      display: block;
+      min-width: 0;
+    }
+  </style>"
 `;
 
 exports[`SankeyChart with remaining type entities matches snapshot 2`] = `

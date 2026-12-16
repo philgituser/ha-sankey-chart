@@ -92,6 +92,49 @@ describe('SankeyChart', () => {
     expect(sankeyChartBase.shadowRoot?.innerHTML.replace(/<!--.*-->/g, '')).toMatchSnapshot();
   });
 
+  it('uses observed width on sensor updates and responds to a resize on its own', async () => {
+    const originalObserver = global.ResizeObserver;
+    const observer = { observe: jest.fn(), disconnect: jest.fn() };
+    let onResize!: ResizeObserverCallback;
+    global.ResizeObserver = jest.fn().mockImplementation(callback => {
+      onResize = callback;
+      return observer;
+    });
+    const readWidth = jest.spyOn(sankeyChart, 'clientWidth', 'get');
+    try {
+      sankeyChart.setConfig({
+        type: 'custom:sankey-chart',
+        nodes: [
+          { id: 'ent1', section: 0, type: 'entity' },
+          { id: 'ent2', section: 1, type: 'entity' },
+        ],
+        links: [{ source: 'ent1', target: 'ent2' }],
+      }, true);
+      document.body.appendChild(sankeyChart);
+      expect(observer.observe).toHaveBeenCalledWith(sankeyChart);
+      onResize([{ contentRect: { width: 520 } } as ResizeObserverEntry], observer as unknown as ResizeObserver);
+      await sankeyChart.updateComplete;
+      const base = sankeyChart.shadowRoot?.querySelector('sankey-chart-base') as Chart;
+      expect(base.width).toBe(520);
+
+      readWidth.mockClear();
+      sankeyChart.hass = { ...sankeyChart.hass };
+      await sankeyChart.updateComplete;
+      expect(readWidth).not.toHaveBeenCalled();
+
+      onResize([{ contentRect: { width: 240 } } as ResizeObserverEntry], observer as unknown as ResizeObserver);
+      await sankeyChart.updateComplete;
+      await base.updateComplete;
+      expect(base.width).toBe(240);
+      expect(base.vertical).toBe(true);
+      sankeyChart.remove();
+      expect(observer.disconnect).toHaveBeenCalledTimes(1);
+    } finally {
+      readWidth.mockRestore();
+      global.ResizeObserver = originalObserver;
+    }
+  });
+
   it('honors box_thickness and connection_margin in rendered SVG', async () => {
     const config: SankeyChartConfig = {
       type: '',
