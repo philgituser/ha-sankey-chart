@@ -40,6 +40,21 @@ import {
 import { migrateV3Config } from './migrate';
 import type { V3Config, V3SectionConfig } from './migrate';
 
+export function getStateEntityIds({ nodes, links }: Pick<Config, 'nodes' | 'links'>): string[] {
+  const ids: string[] = [];
+  for (const node of nodes) {
+    if (node.type === 'entity') {
+      ids.push(node.entity_id || node.id, ...(node.add_entities ?? []), ...(node.subtract_entities ?? []));
+    }
+  }
+  for (const { value } of links) {
+    if (value) {
+      ids.push(value);
+    }
+  }
+  return ids;
+}
+
 export function generateRandomRGBColor(): string {
   const r = Math.floor(Math.random() * 256);
   const g = Math.floor(Math.random() * 256);

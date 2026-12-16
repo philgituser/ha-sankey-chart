@@ -7,7 +7,7 @@ import type { CarbonNodeType, Config, Node, SankeyChartConfig, SectionConfig } f
 import { DEFAULT_CONFIG, isCarbonNodeType } from './types';
 import { version } from '../package.json';
 import { localize } from './localize/localize';
-import { autoRouteCrossGapLinks, convertNodesToSections, normalizeConfig, renderError } from './utils';
+import { autoRouteCrossGapLinks, convertNodesToSections, getStateEntityIds, normalizeConfig, renderError } from './utils';
 import { getEditorBridge } from './editor-bridge';
 import type { EditorBridge } from './editor-bridge';
 import { SubscribeMixin } from './subscribe-mixin';
@@ -336,20 +336,7 @@ class SankeyChart extends SubscribeMixin(LitElement) {
     }
 
     this.config = config as Config;
-
-    this.entityIds = [];
-    this.config.nodes.forEach(node => {
-      if (node.type === 'entity') {
-        this.entityIds.push(node.entity_id || node.id);
-        node.add_entities?.forEach(id => this.entityIds.push(id));
-        node.subtract_entities?.forEach(id => this.entityIds.push(id));
-      }
-    });
-    this.config.links.forEach(({ value }) => {
-      if (value) {
-        this.entityIds.push(value);
-      }
-    });
+    this.entityIds = getStateEntityIds(this.config);
   }
 
   private async autoconfig(prefs?: EnergyPreferences) {

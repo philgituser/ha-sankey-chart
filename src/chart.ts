@@ -21,6 +21,7 @@ import {
   formatState,
   getBoxName,
   getEntityId,
+  getStateEntityIds,
   isAutoPassthrough,
   normalizeStateValue,
   renderError,
@@ -64,13 +65,15 @@ export class Chart extends LitElement {
   @state() private statePerPixel = 0;
   @state() private entityStates: Map<EntityConfigInternal | string, NormalizedState> = new Map();
   @state() highlightedEntities: EntityConfigInternal[] = [];
-  @state() private lastUpdate = 0;
   @state() vertical = false;
   @state() width = 0; // passed from parent
   @state() public zoomEntity?: EntityConfigInternal;
   @state() public error?: Error;
   @state() _editRevision = 0;
 
+  private lastUpdate?: number;
+  private liveUpdatePending = false;
+  private liveUpdateTimer?: ReturnType<typeof setTimeout>;
   private randomColors = new Map<string, string>();
   // order in which _calcConnections allocates the connections
   private calcOrder: ConnectionState[] = [];
@@ -90,6 +93,23 @@ export class Chart extends LitElement {
     return !!this._edit && !!this.editBridge?.active && !!this.config && !this.config.autoconfig;
   }
 
+  public connectedCallback(): void {
+    super.connectedCallback();
+    if (this.liveUpdatePending) {
+      this.requestUpdate();
+    }
+  }
+
+  public disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.clearLiveUpdateTimer();
+  }
+
+  private clearLiveUpdateTimer(): void {
+    clearTimeout(this.liveUpdateTimer);
+    this.liveUpdateTimer = undefined;
+  }
+
   // https://lit.dev/docs/components/lifecycle/#reactive-update-cycle-performing
   protected shouldUpdate(changedProps: PropertyValues): boolean {
     if (!this.config) {
@@ -99,6 +119,7 @@ export class Chart extends LitElement {
       return true;
     }
     if (
+      (this.liveUpdatePending && this.liveUpdateTimer === undefined && this.isConnected) ||
       changedProps.has('config') ||
       changedProps.has('forceUpdateTs') ||
       changedProps.has('highlightedEntities') ||
@@ -109,32 +130,35 @@ export class Chart extends LitElement {
     ) {
       return true;
     }
-    const now = Date.now();
-    if (this.config.throttle && now - this.lastUpdate < this.config.throttle) {
-      // woah there
-      const ts = this.lastUpdate;
-      setTimeout(() => {
-        if (ts === this.lastUpdate) {
-          // trigger manual update if no changes since last rejected update
-          this.requestUpdate();
-        }
-      }, now - this.lastUpdate);
-      return false;
-    }
 
-    const oldStates = changedProps.get('states') as HomeAssistant | undefined;
+    const oldStates = changedProps.get('states') as HassEntities | undefined;
     if (!oldStates) {
       return false;
     }
-    if (!Object.keys(oldStates).length) {
+    if (this.lastUpdate === undefined) {
       return true;
     }
-    return this.entityIds.some(id => {
-      return oldStates[id] !== this.states[id] && oldStates[id].state !== this.states[id].state;
-    });
+    if (!this.entityIds.some(id => oldStates[id]?.state !== this.states[id]?.state)) {
+      return false;
+    }
+
+    const remaining = (this.config.throttle || 0) - (Date.now() - this.lastUpdate);
+    if (remaining > 0) {
+      this.liveUpdatePending = true;
+      if (this.liveUpdateTimer === undefined && this.isConnected) {
+        this.liveUpdateTimer = setTimeout(() => {
+          this.liveUpdateTimer = undefined;
+          this.requestUpdate();
+        }, remaining);
+      }
+      return false;
+    }
+    return true;
   }
 
   public willUpdate(changedProps: PropertyValues): void {
+    this.clearLiveUpdateTimer();
+    this.liveUpdatePending = false;
     if (!this._edit && this.editBridge) {
       this._edit = this.editBridge.createEditController(this);
       this.addController(this._edit);
@@ -147,7 +171,7 @@ export class Chart extends LitElement {
       if (this._editMode) {
         this._edit!.indexLinks();
       }
-      this.entityIds = [];
+      this.entityIds = getStateEntityIds(this.config);
       this.connections = [];
       this.connectionsByParent.clear();
       this.connectionsByChild.clear();
@@ -170,9 +194,7 @@ export class Chart extends LitElement {
       const rank = new Map<ConnectionState, [number, number]>();
       this.config.sections.forEach(({ entities }) => {
         entities.forEach(ent => {
-          if (ent.type === 'entity') {
-            this.entityIds.push(ent.entity_id || ent.id);
-          } else if (ent.type === 'passthrough') {
+          if (ent.type === 'passthrough') {
             return;
           }
           ent.children.forEach((childConf, childIdx) => {
@@ -995,6 +1017,7 @@ export class Chart extends LitElement {
       });
 
       if (!Object.keys(this.states).length) {
+        this.lastUpdate = undefined;
         return html`
           <ha-card label="Sankey Chart" .header=${this.config.title}>
             <div class=${containerClasses}>${localize('common.loading')}</div>
